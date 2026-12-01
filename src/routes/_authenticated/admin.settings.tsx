@@ -10,7 +10,19 @@ import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { toast } from "sonner";
 
-export const Route = createFileRoute("/_authenticated/admin/settings")({ component: SettingsPage });
+export const Route = createFileRoute("/_authenticated/admin/settings")({
+  head: () => ({
+    meta: [
+      { title: "CineRadar Bot Settings" },
+      { name: "description", content: "Manage CineRadar Telegram bot administrators, auto-delete, group links and storage settings." },
+      { property: "og:title", content: "CineRadar Bot Settings" },
+      { property: "og:description", content: "Manage CineRadar Telegram bot administrators, auto-delete, group links and storage settings." },
+      { property: "og:type", content: "website" },
+      { name: "twitter:card", content: "summary" },
+    ],
+  }),
+  component: SettingsPage,
+});
 
 function SettingsPage() {
   const get = useServerFn(getBotSettings);
@@ -27,7 +39,7 @@ function SettingsPage() {
       refetch();
     } catch (e) { toast.error((e as Error).message); }
   };
-  const { data, refetch, isLoading } = useQuery({ queryKey: ["admin", "settings"], queryFn: () => get() });
+  const { data, refetch, isLoading, isError } = useQuery({ queryKey: ["admin", "settings"], queryFn: () => get() });
   const [s, setS] = useState<any>(null);
 
   useEffect(() => { if (data) setS(data); }, [data]);
@@ -48,7 +60,16 @@ function SettingsPage() {
     } catch (e) { toast.error((e as Error).message); }
   };
 
-  if (isLoading || !s) return <div className="text-muted-foreground">Loading…</div>;
+  if (isLoading || (!s && !isError)) return <div className="text-muted-foreground">Loading…</div>;
+  if (isError) {
+    return (
+      <div className="space-y-3">
+        <p className="text-sm text-destructive">Settings load nahi hui. Admin login check karke dobara try karein.</p>
+        <Button variant="outline" onClick={() => refetch()}>Try again</Button>
+      </div>
+    );
+  }
+  if (!s) return <div className="text-muted-foreground">Settings abhi available nahi hain.</div>;
 
   return (
     <div className="space-y-6 max-w-2xl">

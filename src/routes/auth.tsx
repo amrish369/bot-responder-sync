@@ -8,6 +8,16 @@ import { Card } from "@/components/ui/card";
 import { toast } from "sonner";
 
 export const Route = createFileRoute("/auth")({
+  head: () => ({
+    meta: [
+      { title: "CineRadar Admin Sign In" },
+      { name: "description", content: "Sign in to manage the CineRadar Telegram movie bot dashboard." },
+      { property: "og:title", content: "CineRadar Admin Sign In" },
+      { property: "og:description", content: "Sign in to manage the CineRadar Telegram movie bot dashboard." },
+      { property: "og:type", content: "website" },
+      { name: "twitter:card", content: "summary" },
+    ],
+  }),
   ssr: false,
   beforeLoad: async () => {
     // Session lives in browser storage; never touch the client during SSR/prerender.

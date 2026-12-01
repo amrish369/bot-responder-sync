@@ -10,7 +10,19 @@ import { Label } from "@/components/ui/label";
 import { toast } from "sonner";
 import { Send } from "lucide-react";
 
-export const Route = createFileRoute("/_authenticated/admin/broadcast")({ component: BroadcastPage });
+export const Route = createFileRoute("/_authenticated/admin/broadcast")({
+  head: () => ({
+    meta: [
+      { title: "CineRadar Broadcast" },
+      { name: "description", content: "Send and review broadcast messages for CineRadar Telegram bot users." },
+      { property: "og:title", content: "CineRadar Broadcast" },
+      { property: "og:description", content: "Send and review broadcast messages for CineRadar Telegram bot users." },
+      { property: "og:type", content: "website" },
+      { name: "twitter:card", content: "summary" },
+    ],
+  }),
+  component: BroadcastPage,
+});
 
 function BroadcastPage() {
   const send = useServerFn(sendBroadcast);

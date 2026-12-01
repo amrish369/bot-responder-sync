@@ -16,7 +16,19 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter, DialogT
 import { toast } from "sonner";
 import { Plus, Trash2, Zap, CheckCircle2, Link2, Link2Off, Terminal, RefreshCw, CircleDot } from "lucide-react";
 
-export const Route = createFileRoute("/_authenticated/admin/bots")({ component: BotsPage });
+export const Route = createFileRoute("/_authenticated/admin/bots")({
+  head: () => ({
+    meta: [
+      { title: "CineRadar Bot Management" },
+      { name: "description", content: "Configure CineRadar Telegram bots, webhook status and active bot settings." },
+      { property: "og:title", content: "CineRadar Bot Management" },
+      { property: "og:description", content: "Configure CineRadar Telegram bots, webhook status and active bot settings." },
+      { property: "og:type", content: "website" },
+      { name: "twitter:card", content: "summary" },
+    ],
+  }),
+  component: BotsPage,
+});
 
 function BotsPage() {
   const qc = useQueryClient();

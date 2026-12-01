@@ -1,11 +1,22 @@
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, Link } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { getDashboardStats, listActivity } from "@/lib/admin/admin.functions";
 import { Card } from "@/components/ui/card";
-import { Film, Users, UserCheck, UserX, Inbox, Bot, Archive } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Film, Users, UserCheck, UserX, Inbox, Bot, Archive, Settings } from "lucide-react";
 
 export const Route = createFileRoute("/_authenticated/admin/")({
+  head: () => ({
+    meta: [
+      { title: "CineRadar Admin Dashboard" },
+      { name: "description", content: "CineRadar bot overview, recent activity, movie catalog and administrator controls." },
+      { property: "og:title", content: "CineRadar Admin Dashboard" },
+      { property: "og:description", content: "CineRadar bot overview, recent activity, movie catalog and administrator controls." },
+      { property: "og:type", content: "website" },
+      { name: "twitter:card", content: "summary" },
+    ],
+  }),
   component: Dashboard,
 });
 
@@ -29,9 +40,14 @@ function Dashboard() {
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl md:text-3xl font-bold">Dashboard</h1>
-        <p className="text-sm text-muted-foreground">Overview of your bot.</p>
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div>
+          <h1 className="text-2xl md:text-3xl font-bold">Dashboard</h1>
+          <p className="text-sm text-muted-foreground">Overview of your bot.</p>
+        </div>
+        <Button asChild variant="outline" size="sm" className="self-start">
+          <Link to="/admin/settings"><Settings /> Bot admins</Link>
+        </Button>
       </div>
       <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
         <Stat icon={Film} label="Total movies" value={s?.totalMovies ?? "—"} />

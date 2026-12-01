@@ -9,7 +9,19 @@ import { Button } from "@/components/ui/button";
 import { toast } from "sonner";
 import { Plus, Shield, Trash2 } from "lucide-react";
 
-export const Route = createFileRoute("/_authenticated/admin/admins")({ component: AdminsPage });
+export const Route = createFileRoute("/_authenticated/admin/admins")({
+  head: () => ({
+    meta: [
+      { title: "CineRadar Admin Access" },
+      { name: "description", content: "Manage the email accounts allowed to access the CineRadar admin dashboard." },
+      { property: "og:title", content: "CineRadar Admin Access" },
+      { property: "og:description", content: "Manage the email accounts allowed to access the CineRadar admin dashboard." },
+      { property: "og:type", content: "website" },
+      { name: "twitter:card", content: "summary" },
+    ],
+  }),
+  component: AdminsPage,
+});
 
 function AdminsPage() {
   const qc = useQueryClient();

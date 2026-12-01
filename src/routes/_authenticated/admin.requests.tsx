@@ -7,7 +7,19 @@ import { Button } from "@/components/ui/button";
 import { toast } from "sonner";
 import { Check } from "lucide-react";
 
-export const Route = createFileRoute("/_authenticated/admin/requests")({ component: RequestsPage });
+export const Route = createFileRoute("/_authenticated/admin/requests")({
+  head: () => ({
+    meta: [
+      { title: "CineRadar Movie Requests" },
+      { name: "description", content: "Review and fulfill movie requests submitted through the CineRadar Telegram bot." },
+      { property: "og:title", content: "CineRadar Movie Requests" },
+      { property: "og:description", content: "Review and fulfill movie requests submitted through the CineRadar Telegram bot." },
+      { property: "og:type", content: "website" },
+      { name: "twitter:card", content: "summary" },
+    ],
+  }),
+  component: RequestsPage,
+});
 
 function RequestsPage() {
   const qc = useQueryClient();

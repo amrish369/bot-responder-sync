@@ -9,7 +9,19 @@ import { toast } from "sonner";
 import { ChannelSyncCard } from "@/components/ChannelSyncCard";
 import { CheckCircle2, XCircle, RefreshCw } from "lucide-react";
 
-export const Route = createFileRoute("/_authenticated/admin/storage")({ component: StoragePage });
+export const Route = createFileRoute("/_authenticated/admin/storage")({
+  head: () => ({
+    meta: [
+      { title: "CineRadar Storage Health" },
+      { name: "description", content: "Check CineRadar storage access, auto-index status and channel synchronization." },
+      { property: "og:title", content: "CineRadar Storage Health" },
+      { property: "og:description", content: "Check CineRadar storage access, auto-index status and channel synchronization." },
+      { property: "og:type", content: "website" },
+      { name: "twitter:card", content: "summary" },
+    ],
+  }),
+  component: StoragePage,
+});
 
 function StoragePage() {
   const get = useServerFn(getStorageHealth);

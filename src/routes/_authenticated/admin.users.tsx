@@ -9,7 +9,19 @@ import { Button } from "@/components/ui/button";
 import { toast } from "sonner";
 import { Search, Download, Ban, Check, Send, Bell } from "lucide-react";
 
-export const Route = createFileRoute("/_authenticated/admin/users")({ component: UsersPage });
+export const Route = createFileRoute("/_authenticated/admin/users")({
+  head: () => ({
+    meta: [
+      { title: "CineRadar Telegram Users" },
+      { name: "description", content: "Review CineRadar bot users, access status and group growth activity." },
+      { property: "og:title", content: "CineRadar Telegram Users" },
+      { property: "og:description", content: "Review CineRadar bot users, access status and group growth activity." },
+      { property: "og:type", content: "website" },
+      { name: "twitter:card", content: "summary" },
+    ],
+  }),
+  component: UsersPage,
+});
 
 function UsersPage() {
   const qc = useQueryClient();

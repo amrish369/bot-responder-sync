@@ -12,7 +12,19 @@ import { Label } from "@/components/ui/label";
 import { toast } from "sonner";
 import { Trash2, Pencil, Search, RefreshCw } from "lucide-react";
 
-export const Route = createFileRoute("/_authenticated/admin/movies")({ component: MoviesPage });
+export const Route = createFileRoute("/_authenticated/admin/movies")({
+  head: () => ({
+    meta: [
+      { title: "CineRadar Movie Catalog" },
+      { name: "description", content: "Search, review and manage movies indexed by the CineRadar Telegram bot." },
+      { property: "og:title", content: "CineRadar Movie Catalog" },
+      { property: "og:description", content: "Search, review and manage movies indexed by the CineRadar Telegram bot." },
+      { property: "og:type", content: "website" },
+      { name: "twitter:card", content: "summary" },
+    ],
+  }),
+  component: MoviesPage,
+});
 
 function MoviesPage() {
   const qc = useQueryClient();

@@ -240,6 +240,110 @@ export interface CaptionSource {
   file_size?: number | null;
 }
 
+export interface SeriesCatalogRow {
+  id: number;
+  title: string;
+  year?: number | null;
+  language?: string | null;
+  quality?: string | null;
+  file_size?: number | null;
+  media_type?: string | null;
+  type?: string | null;
+  tmdb_id?: number | null;
+}
+
+export interface SeriesCatalogEntry<T extends SeriesCatalogRow = SeriesCatalogRow> {
+  row: T;
+  title: string;
+  season: number | null;
+  episode_start: number | null;
+  episode_end: number | null;
+  combined: boolean;
+}
+
+export interface SeriesCatalogGroup<T extends SeriesCatalogRow = SeriesCatalogRow> {
+  key: string;
+  title: string;
+  year: number | null;
+  tmdb_id: number | null;
+  files: SeriesCatalogEntry<T>[];
+}
+
+/** Parse one stored file's series identity and episode range. */
+export function parseSeriesCatalogFile<T extends SeriesCatalogRow>(row: T): SeriesCatalogEntry<T> | null {
+  const parsed = parseSmart(row.title);
+  const isTv = /^(tv|series|web\s*series)$/i.test(`${row.media_type || row.type || ""}`.trim());
+  if (parsed.kind !== "series" && !isTv) return null;
+  if (parsed.title.length < 2) return null;
+  return {
+    row,
+    title: parsed.title,
+    season: parsed.season,
+    episode_start: parsed.episode_start,
+    episode_end: parsed.episode_end,
+    combined: parsed.combined,
+  };
+}
+
+/** Group the indexed catalog by series name and year without loading any other rows. */
+export function groupSeriesCatalog<T extends SeriesCatalogRow>(rows: T[]): SeriesCatalogGroup<T>[] {
+  const groups = new Map<string, SeriesCatalogGroup<T>>();
+  for (const row of rows) {
+    const entry = parseSeriesCatalogFile(row);
+    if (!entry) continue;
+    const normalized = entry.title.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+    const year = row.year ?? null;
+    const key = `${normalized}|${year ?? "?"}`;
+    let group = groups.get(key);
+    if (!group) {
+      group = { key, title: entry.title, year, tmdb_id: row.tmdb_id ?? null, files: [] };
+      groups.set(key, group);
+    } else if (!group.tmdb_id && row.tmdb_id) {
+      group.tmdb_id = row.tmdb_id;
+    }
+    group.files.push(entry);
+  }
+  return [...groups.values()]
+    .map((group) => ({ ...group, files: sortSeriesEntries(group.files) }))
+    .sort((a, b) => b.files.length - a.files.length || a.title.localeCompare(b.title));
+}
+
+/** Natural season/episode order; complete/combined files appear before individual episodes. */
+export function sortSeriesEntries<T extends SeriesCatalogRow>(
+  entries: SeriesCatalogEntry<T>[],
+): SeriesCatalogEntry<T>[] {
+  return [...entries].sort((a, b) => {
+    const seasonOrder = (a.season ?? Number.MAX_SAFE_INTEGER) - (b.season ?? Number.MAX_SAFE_INTEGER);
+    if (seasonOrder) return seasonOrder;
+    if (a.combined !== b.combined) return a.combined ? -1 : 1;
+    const episodeOrder = (a.episode_start ?? Number.MAX_SAFE_INTEGER) - (b.episode_start ?? Number.MAX_SAFE_INTEGER);
+    if (episodeOrder) return episodeOrder;
+    const endOrder = (a.episode_end ?? Number.MAX_SAFE_INTEGER) - (b.episode_end ?? Number.MAX_SAFE_INTEGER);
+    if (endOrder) return endOrder;
+    return a.row.id - b.row.id;
+  });
+}
+
+/** Episode numbers represented by individual or ranged files in a season. */
+export function coveredSeriesEpisodes<T extends SeriesCatalogRow>(entries: SeriesCatalogEntry<T>[]): number[] {
+  const covered = new Set<number>();
+  for (const entry of entries) {
+    if (entry.episode_start === null || entry.episode_end === null) continue;
+    for (let episode = entry.episode_start; episode <= entry.episode_end; episode++) covered.add(episode);
+  }
+  return [...covered].sort((a, b) => a - b);
+}
+
+/** Missing TMDB episode numbers; an explicitly complete season file covers the full season. */
+export function missingSeriesEpisodes<T extends SeriesCatalogRow>(
+  expectedNumbers: number[],
+  entries: SeriesCatalogEntry<T>[],
+): number[] {
+  if (entries.some((entry) => entry.combined && entry.episode_start === null)) return [];
+  const covered = new Set(coveredSeriesEpisodes(entries));
+  return [...new Set(expectedNumbers)].sort((a, b) => a - b).filter((episode) => !covered.has(episode));
+}
+
 function fmtSize(bytes?: number | null): string | null {
   if (!bytes || bytes <= 0) return null;
   if (bytes >= 1024 ** 3) return `${(bytes / 1024 ** 3).toFixed(2)} GB`;

@@ -218,6 +218,9 @@ export interface TMDBMatch {
   poster: string | null;
   overview: string;
   releaseDate?: string;
+  mediaType?: "Movie" | "TV";
+  seasonCount?: number | null;
+  nextEpisodeDate?: string | null;
 }
 
 export async function tmdbSearchMultiple(query: string, maxResults = 5): Promise<TMDBMatch[]> {
@@ -244,7 +247,60 @@ async function tmdbSearchOnce(query: string, maxResults: number): Promise<TMDBMa
     poster: m.poster_path ? `${TMDB_IMG}${m.poster_path}` : null,
     overview: m.overview || "",
     releaseDate: m.release_date || "",
+    mediaType: "Movie" as const,
   }));
+}
+
+/** Search TV shows and include season count plus the next announced episode date. */
+export async function tmdbSearchTvMultiple(query: string, maxResults = 6): Promise<TMDBMatch[]> {
+  const cleaned = query.replace(/[._]+/g, " ").trim();
+  if (!cleaned) return [];
+  const data = await tmdbGet<any>("/search/tv", {
+    query: cleaned,
+    language: "en-US",
+    include_adult: false,
+    page: 1,
+  });
+  const results = (data?.results ?? []).slice(0, Math.min(8, Math.max(1, maxResults)));
+  return Promise.all(results.map(async (show: any): Promise<TMDBMatch> => {
+    const detail = await tmdbGet<any>(`/tv/${show.id}`, { language: "en-US" });
+    const releaseDate = show.first_air_date || detail?.first_air_date || "";
+    return {
+      title: show.name || show.original_name || "",
+      year: releaseDate.slice(0, 4) || "?",
+      language: LANG_MAP[show.original_language] || show.original_language?.toUpperCase() || "N/A",
+      tmdbId: show.id,
+      poster: show.poster_path ? `${TMDB_IMG}${show.poster_path}` : null,
+      overview: show.overview || detail?.overview || "",
+      releaseDate,
+      mediaType: "TV",
+      seasonCount: Number.isFinite(detail?.number_of_seasons) ? detail.number_of_seasons : null,
+      nextEpisodeDate: detail?.next_episode_to_air?.air_date || null,
+    };
+  }));
+}
+
+export interface TMDBSeasonInfo {
+  episodeNumbers: number[];
+  episodeCount: number;
+  nextAirDate: string | null;
+}
+
+/** Episode inventory for one season, used to report real missing episode numbers. */
+export async function tmdbTvSeasonInfo(tvId: number, season: number): Promise<TMDBSeasonInfo | null> {
+  if (!Number.isSafeInteger(tvId) || tvId <= 0 || !Number.isSafeInteger(season) || season < 0) return null;
+  const detail = await tmdbGet<any>(`/tv/${tvId}/season/${season}`, { language: "en-US" });
+  if (!Array.isArray(detail?.episodes)) return null;
+  const episodes = detail.episodes
+    .map((episode: any) => ({ number: Number(episode.episode_number), date: episode.air_date || "" }))
+    .filter((episode: { number: number }) => Number.isSafeInteger(episode.number) && episode.number > 0);
+  const today = new Date().toISOString().slice(0, 10);
+  const next = episodes.map((episode: { date: string }) => episode.date).filter((date: string) => date >= today).sort()[0] || null;
+  return {
+    episodeNumbers: episodes.map((episode: { number: number }) => episode.number).sort((a: number, b: number) => a - b),
+    episodeCount: episodes.length,
+    nextAirDate: next,
+  };
 }
 
 export interface TMDBIndian {

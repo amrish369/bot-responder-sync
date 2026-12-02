@@ -120,6 +120,23 @@ export async function fetchMovieById(id: number): Promise<MovieRow | null> {
   return (data as MovieRow) ?? null;
 }
 
+/** Load only the selected season's files, never the full catalog. */
+export async function fetchMoviesByIds(ids: number[]): Promise<MovieRow[]> {
+  const uniqueIds = [...new Set(ids.filter((id) => Number.isSafeInteger(id) && id > 0))];
+  if (!uniqueIds.length) return [];
+  const batches: number[][] = [];
+  for (let i = 0; i < uniqueIds.length; i += 200) batches.push(uniqueIds.slice(i, i + 200));
+  const results = await Promise.all(batches.map(async (batch) => {
+    const { data, error } = await supabaseAdmin.from("movies").select("*").in("id", batch);
+    if (error) {
+      console.error("[DB] fetchMoviesByIds", error.message);
+      return [] as MovieRow[];
+    }
+    return (data ?? []) as MovieRow[];
+  }));
+  return results.flat();
+}
+
 export async function insertMovie(
   m: Omit<MovieRow, "id" | "created_at">,
 ): Promise<{ movie: MovieRow | null; error: string | null }> {

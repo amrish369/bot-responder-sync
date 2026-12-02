@@ -1,0 +1,4 @@
+- [ ] Add shared web-series parsing, grouping, natural sorting, and gap calculation with focused tests.
+- [ ] Add TV-series TMDB search/detail helpers for request buttons and season completeness checks.
+- [ ] Add grouped series/season search views, quality filters, single-episode delivery, and one-tap season delivery.
+- [ ] Add admin series availability status and verify relevant tests/build output.

@@ -22,6 +22,7 @@ export type Database = {
           details: Json | null
           id: number
         }
+        ComputedFields: never
         Insert: {
           action: string
           admin_email?: string | null
@@ -44,6 +45,7 @@ export type Database = {
           email: string
           id: number
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           email: string
@@ -62,6 +64,7 @@ export type Database = {
           reason: string | null
           telegram_id: number
         }
+        ComputedFields: never
         Insert: {
           banned_at?: string
           reason?: string | null
@@ -78,17 +81,18 @@ export type Database = {
         Row: {
           key: string
           updated_at: string
-          value: Json
+          value: NonNullable<Json>
         }
+        ComputedFields: never
         Insert: {
           key: string
           updated_at?: string
-          value: Json
+          value: NonNullable<Json>
         }
         Update: {
           key?: string
           updated_at?: string
-          value?: Json
+          value?: NonNullable<Json>
         }
         Relationships: []
       }
@@ -104,6 +108,7 @@ export type Database = {
           token: string
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
           bot_username?: string | null
           created_at?: string
@@ -141,6 +146,7 @@ export type Database = {
           time_ms: number
           total: number
         }
+        ComputedFields: never
         Insert: {
           admin_id?: number | null
           blocked?: number
@@ -175,6 +181,7 @@ export type Database = {
           text: string | null
           user_id: number
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           id?: number
@@ -197,6 +204,7 @@ export type Database = {
           started_at: string
           target_user_id: number
         }
+        ComputedFields: never
         Insert: {
           admin_id: number
           started_at?: string
@@ -215,6 +223,7 @@ export type Database = {
           sent_on: string
           tmdb_id: number
         }
+        ComputedFields: never
         Insert: {
           kind: string
           sent_on?: string
@@ -238,6 +247,7 @@ export type Database = {
           last_error: string | null
           message_id: number
         }
+        ComputedFields: never
         Insert: {
           attempts?: number
           bot_id?: number | null
@@ -275,6 +285,7 @@ export type Database = {
           telegram_id: number
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
           backup_joined?: boolean
           blocked?: boolean
@@ -334,6 +345,7 @@ export type Database = {
           type: string | null
           year: number | null
         }
+        ComputedFields: never
         Insert: {
           added_by?: number | null
           aliases?: string[] | null
@@ -394,17 +406,18 @@ export type Database = {
       }
       payload_store: {
         Row: {
-          data: Json
+          data: NonNullable<Json>
           expires_at: string
           key: string
         }
+        ComputedFields: never
         Insert: {
-          data: Json
+          data: NonNullable<Json>
           expires_at?: string
           key: string
         }
         Update: {
-          data?: Json
+          data?: NonNullable<Json>
           expires_at?: string
           key?: string
         }
@@ -412,17 +425,18 @@ export type Database = {
       }
       pending_join_actions: {
         Row: {
-          payload: Json
+          payload: NonNullable<Json>
           updated_at: string
           user_id: number
         }
+        ComputedFields: never
         Insert: {
-          payload: Json
+          payload: NonNullable<Json>
           updated_at?: string
           user_id: number
         }
         Update: {
-          payload?: Json
+          payload?: NonNullable<Json>
           updated_at?: string
           user_id?: number
         }
@@ -431,17 +445,18 @@ export type Database = {
       pending_uploads: {
         Row: {
           admin_id: number
-          payload: Json
+          payload: NonNullable<Json>
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
           admin_id: number
-          payload: Json
+          payload: NonNullable<Json>
           updated_at?: string
         }
         Update: {
           admin_id?: number
-          payload?: Json
+          payload?: NonNullable<Json>
           updated_at?: string
         }
         Relationships: []
@@ -456,6 +471,7 @@ export type Database = {
           user_id: number
           username: string | null
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           fulfilled_at?: string | null
@@ -485,6 +501,7 @@ export type Database = {
           telegram_id: number
           username: string | null
         }
+        ComputedFields: never
         Insert: {
           first_name?: string | null
           joined_at?: string
@@ -508,7 +525,10 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
-      cleanup_old_cached_data: { Args: never; Returns: undefined }
+      cleanup_old_cached_data: {
+        Args: Record<PropertyKey, never>
+        Returns: undefined
+      }
     }
     Enums: {
       [_ in never]: never

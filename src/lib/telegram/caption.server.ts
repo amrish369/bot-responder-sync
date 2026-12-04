@@ -149,7 +149,10 @@ export function parseCaption(raw: string): ParsedCaption {
 
 /** Normalise a title for request ↔ movie matching. */
 export function matchKey(s: string): string {
-  return stripJunk(s.replace(/\(\s*\d{4}\s*\)/g, " ").replace(/\b(19|20)\d{2}\b/g, " "))
+  return stripJunk(s
+    .replace(/^\s*\[(?:tv\s+)?series\]\s*/i, " ")
+    .replace(/\(\s*\d{4}\s*\)/g, " ")
+    .replace(/\b(19|20)\d{2}\b/g, " "))
     .toLowerCase()
     .replace(/[^\p{L}\p{N}\s]/gu, " ")
     .replace(/\s+/g, " ")

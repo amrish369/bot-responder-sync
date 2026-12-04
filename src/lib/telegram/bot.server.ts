@@ -185,10 +185,10 @@ async function autoDeliverPending(api: Context["api"], movie: MovieRow): Promise
         await keepMsg(req.user_id, () => sendMovieFile(api, req.user_id, movie, {
           caption:
             `🎉 *Aapki Requested Movie Ready Hai!*\n\n` +
-            `🎬 *${escapeMarkdown(movie.title)}* (${movie.year || "?"})\n` +
+            `${movie.media_type === "TV" ? "📺" : "🎬"} *${escapeMarkdown(movie.title)}* (${movie.year || "?"})\n` +
             `🌐 ${movie.language || "N/A"} | 📺 ${movie.quality || "N/A"}` +
             (sizeLabel ? ` | 💾 ${sizeLabel}` : "") + `\n\n` +
-            `📩 Aapne request kiya tha: _${escapeMarkdown(req.title)}_`,
+            `📩 Aapne request kiya tha: _${escapeMarkdown(cleanRequestTitle(req.title))}_`,
           parse_mode: "Markdown",
           reply_markup: kbFinal,
         }));
@@ -338,7 +338,8 @@ function selectSeriesDeliveryFiles(
     return sortSeriesEntries([...byRange.values()]);
   }
 
-  return [candidates.slice().sort(bestFirst)[0]].filter(Boolean);
+  const best = candidates.slice().sort(bestFirst)[0];
+  return best ? [best] : [];
 }
 
 function seriesEntryButtonLabel(entry: SeriesCatalogEntry<MovieRow>): string {
@@ -501,6 +502,94 @@ async function renderSeriesSeasonView(
   await showSeriesView(ctx, intro, keyboard, edit);
 }
 
+async function deliverSeriesSeason(
+  ctx: Context,
+  payload: SeriesCatalogPayload,
+  season: number | null,
+  quality: string,
+): Promise<void> {
+  const rows = await fetchMoviesByIds(payload.ids);
+  const group = groupSeriesCatalog(rows)[0];
+  const entries = sortSeriesEntries((group?.files ?? []).filter((entry) => entry.season === season));
+  const files = selectSeriesDeliveryFiles(entries, quality);
+  if (!files.length) {
+    await ctx.answerCallbackQuery({ text: "Is quality mein episodes nahi mile.", show_alert: true });
+    return;
+  }
+
+  const userId = ctx.from?.id;
+  if (!userId) {
+    await ctx.answerCallbackQuery({ text: "User nahi mila.", show_alert: true });
+    return;
+  }
+  const groupChat = ctx.chat?.type !== "private";
+  const title = group?.title || payload.title;
+  const seasonLabel = season === null ? "Season" : `Season ${season}`;
+  try {
+    await keepMsg(userId, () => ctx.api.sendMessage(
+      userId,
+      `📥 *${escapeMarkdown(title)} · ${seasonLabel}*\n${files.length} file(s) bhejna shuru kar raha hoon.`,
+      { parse_mode: "Markdown" },
+    ));
+  } catch {
+    if (groupChat) {
+      await tempReply(ctx,
+        `▶️ *Pehle CineRadar bot ko Start karein*, phir yahi button dobara dabayein.`,
+        { parse_mode: "Markdown", reply_markup: new InlineKeyboard().url("🤖 Bot kholein", `https://t.me/${meName(ctx)}?start=from_group`) },
+      );
+      await ctx.answerCallbackQuery({ text: "Pehle bot ko DM mein Start karein.", show_alert: true });
+      return;
+    }
+    await ctx.answerCallbackQuery({ text: "DM nahi khul paayi. Bot ko /start bhej kar try karein.", show_alert: true });
+    return;
+  }
+
+  await ctx.answerCallbackQuery({ text: `${files.length} file(s) DM mein bheji ja rahi hain.` });
+  let sent = 0;
+  let failed = 0;
+  for (const [index, entry] of files.entries()) {
+    const movie = entry.row;
+    const parsed = parseSeriesCatalogFile(movie);
+    const tag = parsed ? seriesTag({
+      title: parsed.title,
+      content_kind: "series",
+      season: parsed.season,
+      episode_start: parsed.episode_start,
+      episode_end: parsed.episode_end,
+      is_combined: parsed.combined,
+    }) : null;
+    const caption =
+      `📺 *${escapeMarkdown(title)}*${payload.year ? ` (${payload.year})` : ""}\n` +
+      `${tag ? `🎞️ ${escapeMarkdown(tag)}\n` : ""}` +
+      `🌐 ${escapeMarkdown(movie.language || "N/A")} | 📺 ${escapeMarkdown(qualityForSeriesRow(movie))}`;
+    const keyboard = await withBackupKb(new InlineKeyboard().url("📷 Instagram", INSTAGRAM_URL), movie.id);
+    try {
+      await keepMsg(userId, () => sendMovieFile(ctx.api, userId, movie, {
+        caption,
+        parse_mode: "Markdown",
+        reply_markup: keyboard,
+      }));
+      sent++;
+    } catch (error) {
+      failed++;
+      console.error("[series send all] file", movie.id, (error as Error).message);
+    }
+    if (index < files.length - 1) await new Promise<void>((resolve) => setTimeout(resolve, 1050));
+  }
+  await keepMsg(userId, () => ctx.api.sendMessage(
+    userId,
+    `✅ *${escapeMarkdown(title)} · ${seasonLabel}*\n📥 Bheji gayi: ${sent}/${files.length}` +
+      (failed ? `\n⚠️ ${failed} file(s) nahi bhej paayi.` : ""),
+    { parse_mode: "Markdown" },
+  )).catch((error) => console.error("[series send all] summary", (error as Error).message));
+  if (groupChat) {
+    await tempReply(ctx, `📩 ${escapeMarkdown(title)} — ${sent}/${files.length} file(s) DM mein bhej di.`, {
+      parse_mode: "Markdown",
+      reply_markup: new InlineKeyboard().url("🤖 CineRadar Bot Kholein", `https://t.me/${meName(ctx)}`),
+    });
+  }
+}
+
 async function renderSearchResults(
   ctx: Context,
   query: string,
@@ -570,6 +659,14 @@ function releaseReason(date: string | null | undefined, mediaType: "Movie" | "TV
   if (d.getTime() > Date.now())
     return `\n📅 *Yeh ${noun} abhi release nahi hui hai!*\nExpected release: *${nice}*\nRelease ke baad hi file aayegi — abhi pre-request kar lo.`;
   return `\n❌ *${mediaType === "TV" ? "Series" : "Movie"} ${nice} ko release ho chuki hai, par abhi hamare paas available nahi hai.*\nRequest karo — admin jaldi upload karega.`;
+}
+
+function isSeriesRequest(title: string): boolean {
+  return /^\s*\[TV Series\]\s*/i.test(title);
+}
+
+function cleanRequestTitle(title: string): string {
+  return title.replace(/^\s*\[TV Series\]\s*/i, "").trim();
 }
 
 // ── DB search ──
@@ -1132,12 +1229,12 @@ async function deliverUserPendingRequests(ctx: Context, userId: number): Promise
   const pending = (await getUserRequests(userId)).filter((r) => r.status === "pending");
   if (!pending.length) return 0;
 
-  const all = await fetchAllMovies();
   let delivered = 0;
 
   for (const req of pending) {
-    const query = req.title.replace(/\s*\(\d{4}\)\s*$/, "").trim();
-    const candidates = searchMovies(all, query || req.title);
+    const query = cleanRequestTitle(req.title).replace(/\s*\(\d{4}\)\s*$/, "").trim();
+    const candidatesForRequest = await fetchCandidatesFor([query || req.title]);
+    const candidates = searchMovies(candidatesForRequest, query || req.title);
     const movie = candidates[0] ?? null;
     if (!movie) continue;
 
@@ -1451,7 +1548,7 @@ async function deliverUserPendingRequests(ctx: Context, userId: number): Promise
     reqs.slice(0, 15).forEach((r) => {
       const e = emoji[r.status] || "⏳";
       const date = new Date(r.created_at).toLocaleDateString("en-IN", { day: "2-digit", month: "short" });
-      txt += `${e} *${escapeMarkdown(r.title)}*\n   ${r.status} — ${date}\n\n`;
+      txt += `${e} ${isSeriesRequest(r.title) ? "📺" : "🎬"} *${escapeMarkdown(cleanRequestTitle(r.title))}*\n   ${r.status} — ${date}\n\n`;
     });
     await tempReply(ctx, txt, { parse_mode: "Markdown" });
   });
@@ -1612,14 +1709,49 @@ async function deliverUserPendingRequests(ctx: Context, userId: number): Promise
     if (!isAdmin(ctx.from?.id)) return ctx.reply("❌ Admin only.");
     const q = (ctx.message?.text ?? "").replace("/search", "").trim();
     if (!q) return ctx.reply("Usage: /search <name>");
-    const all = await fetchAllMovies();
-    const res = searchMovies(all, q);
+    const candidates = await fetchCandidatesFor([q]);
+    const res = searchMovies(candidates, q);
     if (!res.length) return ctx.reply("❌ No results.");
     let txt = `🔍 *${res.length} result(s) for "${escapeMarkdown(q)}"*\n\n`;
     res.slice(0, 15).forEach((m) => {
       txt += `\`${m.id}\` — ${escapeMarkdown(m.title)} (${m.year || "?"}) | ${m.language || "?"} | ${m.quality || "?"}\n`;
     });
     await ctx.reply(txt, { parse_mode: "Markdown" });
+  });
+
+  bot.command("seriesstatus", async (ctx) => {
+    if (!isAdmin(ctx.from?.id)) return ctx.reply("❌ Admin only.");
+    const query = (ctx.message?.text ?? "").replace(/^\/seriesstatus(?:@\w+)?/i, "").trim();
+    if (!query) return ctx.reply("Usage: /seriesstatus <webseries name>");
+    const candidates = await fetchCandidatesFor([query]);
+    const groups = groupSeriesCatalog(candidates).slice(0, 3);
+    if (!groups.length) return ctx.reply("❌ Is naam ki indexed webseries nahi mili.");
+
+    const sections = await Promise.all(groups.map(async (group) => {
+      const bySeason = new Map<number | null, typeof group.files>();
+      for (const entry of group.files) {
+        const files = bySeason.get(entry.season) || [];
+        files.push(entry);
+        bySeason.set(entry.season, files);
+      }
+      const seasonLines = await Promise.all([...bySeason.entries()].slice(0, 8).map(async ([season, entries]) => {
+        const label = season === null ? "Season tag missing" : `S${String(season).padStart(2, "0")}`;
+        if (season === null || !group.tmdb_id) {
+          const covered = coveredSeriesEpisodes(entries);
+          return `• ${label}: ${covered.length ? `${covered.length} tagged episode(s)` : "episode tags needed"} · ${entries.length} file(s)`;
+        }
+        const info = await tmdbTvSeasonInfo(group.tmdb_id, season).catch(() => null);
+        if (!info?.episodeCount) {
+          return `• ${label}: ${coveredSeriesEpisodes(entries).length} tagged episode(s) · ${entries.length} file(s)`;
+        }
+        const missing = missingSeriesEpisodes(info.episodeNumbers, entries);
+        const complete = entries.some((entry) => entry.combined && entry.episode_start === null);
+        const gapText = missing.length ? ` · catalog gap: ${missing.slice(0, 8).map((ep) => `E${String(ep).padStart(2, "0")}`).join(", ")}${missing.length > 8 ? ` +${missing.length - 8}` : ""}` : "";
+        return `• ${label}: ${complete ? "combined season present" : `${info.episodeCount - missing.length}/${info.episodeCount} episode(s)`}${gapText}`;
+      }));
+      return `🎬 *${escapeMarkdown(group.title)}${group.year ? ` (${group.year})` : ""}*\n${seasonLines.join("\n")}`;
+    }));
+    await ctx.reply(`📊 *Webseries availability*\n\n${sections.join("\n\n")}`, { parse_mode: "Markdown" });
   });
 
   bot.command("dm", async (ctx) => {
@@ -1981,7 +2113,7 @@ async function deliverUserPendingRequests(ctx: Context, userId: number): Promise
     if (!req) return ctx.reply("❌ Request not found.");
     try {
       await ctx.api.sendMessage(req.user_id,
-        `📩 *Admin Reply* — aapki request: _${escapeMarkdown(req.title)}_\n\n${escapeMarkdown(message)}`,
+        `📩 *Admin Reply* — aapki request: _${escapeMarkdown(cleanRequestTitle(req.title))}_\n\n${escapeMarkdown(message)}`,
         { parse_mode: "Markdown" });
       return ctx.reply(`✅ Reply bhej di to ${req.user_id} (${escapeMarkdown(req.title)})`, { parse_mode: "Markdown" });
     } catch (e) {
@@ -2528,6 +2660,43 @@ async function deliverUserPendingRequests(ctx: Context, userId: number): Promise
       return tempReply(ctx, `❌ *${escapeMarkdown(p.title)}* na hamare paas mili na TMDB pe. Request karein:`, { parse_mode: "Markdown" });
     }
 
+    if (data.startsWith("sgr|")) {
+      const key = data.split("|")[1];
+      const payload = key ? await getPayload(key) : null;
+      if (!payload || payload.kind !== "series_catalog" || !Array.isArray(payload.ids)) {
+        return ctx.answerCallbackQuery({ text: "⌛ Series list expire ho gayi. Dobara search karein.", show_alert: true });
+      }
+      await ctx.answerCallbackQuery();
+      const rows = await fetchMoviesByIds(payload.ids);
+      return renderSeriesOverview(ctx, key, payload as SeriesCatalogPayload, rows, true);
+    }
+
+    if (data.startsWith("ss|")) {
+      const parts = data.split("|");
+      const key = parts[1];
+      const requestedSeason = parts[2];
+      const quality = parts[3] || "all";
+      const page = Math.max(1, Number(parts[4]) || 1);
+      const payload = key ? await getPayload(key) : null;
+      if (!key || requestedSeason === undefined || !payload || payload.kind !== "series_catalog" || !Array.isArray(payload.ids)) {
+        return ctx.answerCallbackQuery({ text: "⌛ Season list expire ho gayi. Dobara search karein.", show_alert: true });
+      }
+      await ctx.answerCallbackQuery();
+      return renderSeriesSeasonView(ctx, key, payload as SeriesCatalogPayload, seasonFromKey(requestedSeason), quality, page);
+    }
+
+    if (data.startsWith("sall|")) {
+      const parts = data.split("|");
+      const key = parts[1];
+      const requestedSeason = parts[2];
+      const quality = parts[3] || "all";
+      const payload = key ? await getPayload(key) : null;
+      if (!key || requestedSeason === undefined || !payload || payload.kind !== "series_catalog" || !Array.isArray(payload.ids)) {
+        return ctx.answerCallbackQuery({ text: "⌛ Season list expire ho gayi. Dobara search karein.", show_alert: true });
+      }
+      return deliverSeriesSeason(ctx, payload as SeriesCatalogPayload, seasonFromKey(requestedSeason), quality);
+    }
+
     if (data === "edit_cancel") {
       if (!isAdmin(uid)) return ctx.answerCallbackQuery({ text: "❌ Admin only" });
       await clearPendingUpload(uid);
@@ -2646,10 +2815,11 @@ async function deliverUserPendingRequests(ctx: Context, userId: number): Promise
       const caption =
         `🎬 *${escapeMarkdown(m.title)}* (${m.year || "?"})\n` +
         `🌐 ${m.language || "N/A"} | 📺 ${m.quality || "N/A"}\n\n` +
-        `⏱️ *Copyright Security: Yeh file 5 min mein auto-delete ho jayegi. Forward karke save karein.*`;
+        `✅ File aapke chat mein rahegi — chahein to forward karke save karein.`;
       
       const kb = new InlineKeyboard()
         .url("📷 Instagram", INSTAGRAM_URL);
+      const deliveryKb = await withBackupKb(kb, m.id);
 
       try {
         const chatType = ctx.chat?.type;
@@ -2658,7 +2828,7 @@ async function deliverUserPendingRequests(ctx: Context, userId: number): Promise
         if (inGroup) {
           // 🛡️ Copyright: NEVER deliver file in group. Always DM the user.
           try {
-            await sendMovieFile(ctx.api, uid, m, { caption, parse_mode: "Markdown", reply_markup: await withBackupKb(kb, m.id) });
+            await keepMsg(uid, () => sendMovieFile(ctx.api, uid, m, { caption, parse_mode: "Markdown", reply_markup: deliveryKb }));
             // Outgoing API transformer queues the delivered file.
             await ctx.answerCallbackQuery({
               text: "📩 File privately aapke DM mein bhej di gayi hai!\n\n👉 CineRadar bot ko open karke check karein.",
@@ -2681,7 +2851,7 @@ async function deliverUserPendingRequests(ctx: Context, userId: number): Promise
         }
 
         // Private chat — deliver directly
-        await sendMovieFile(ctx.api, uid, m, { caption, parse_mode: "Markdown", reply_markup: await withBackupKb(kb, m.id) });
+        await keepMsg(uid, () => sendMovieFile(ctx.api, uid, m, { caption, parse_mode: "Markdown", reply_markup: deliveryKb }));
         // Outgoing API transformer queues the delivered file.
         return ctx.answerCallbackQuery({ text: `📥 ${m.title} deliver ho rahi hai!` });
       } catch (e) {
@@ -2705,8 +2875,8 @@ async function deliverUserPendingRequests(ctx: Context, userId: number): Promise
       if (!payload || payload.kind !== "search" || !Array.isArray(payload.ids)) {
         return ctx.answerCallbackQuery({ text: "⌛ Search expired — please search again.", show_alert: true });
       }
-      const all = await fetchAllMovies();
-      const byId = new Map(all.map((m) => [m.id, m]));
+      const selectedRows = await fetchMoviesByIds(payload.ids as number[]);
+      const byId = new Map(selectedRows.map((m) => [m.id, m]));
       const ranked = (payload.ids as number[]).map((id) => byId.get(id)).filter(Boolean) as MovieRow[];
       await ctx.answerCallbackQuery();
       await renderSearchResults(ctx, payload.query || "", ranked, page, key);
@@ -2717,13 +2887,19 @@ async function deliverUserPendingRequests(ctx: Context, userId: number): Promise
       const parts = data.split("|");
       if (parts.length < 4) return ctx.answerCallbackQuery();
       const [, q, type, val] = parts;
-      const all = await fetchAllMovies();
+      const candidates = await fetchCandidatesFor([q || ""]);
       const filters: any = {};
       if (type === "lang") filters.language = val;
       if (type === "qual") filters.quality = val;
       if (type === "year") filters.year = val;
-      const results = type === "all" ? searchMovies(all, q) : searchMovies(all, q, filters);
+      const results = type === "all" ? searchMovies(candidates, q || "") : searchMovies(candidates, q || "", filters);
       if (!results.length) return ctx.answerCallbackQuery({ text: "No results", show_alert: true });
+      const seriesGroups = groupSeriesCatalog(results);
+      const seriesFileCount = seriesGroups.reduce((total, group) => total + group.files.length, 0);
+      if (seriesFileCount > 0 && seriesFileCount * 2 >= results.length) {
+        await ctx.answerCallbackQuery({ text: `${seriesFileCount} series file(s)` });
+        return renderSeriesSearchResults(ctx, q || "", seriesGroups);
+      }
       const kb = new InlineKeyboard();
       results.forEach((m) => kb.text(movieBtnLabel(m), `send_${m.id}`).row());
       kb.url("📷 Instagram", INSTAGRAM_URL);
@@ -2735,10 +2911,12 @@ async function deliverUserPendingRequests(ctx: Context, userId: number): Promise
     if (data.startsWith("req_pick_")) {
       const rawQuery = decodeURIComponent(data.slice("req_pick_".length));
       await ctx.answerCallbackQuery({ text: "🔍 TMDB se verify kar raha hoon..." });
-      const [tmdbResults, allMovies] = await Promise.all([
+      const [movieResults, tvResults] = await Promise.all([
         tmdbSearchMultiple(rawQuery, 6),
-        fetchAllMovies(),
+        tmdbSearchTvMultiple(rawQuery, 6),
       ]);
+      const tmdbResults = [...movieResults, ...tvResults].slice(0, 10);
+      const allMovies = await fetchCandidatesFor([rawQuery, ...tmdbResults.map((result) => result.title)]);
       const findAvail = (title: string, year?: string): MovieRow | null => {
         const hits = searchMovies(allMovies, title);
         const norm = (x: string) => x.toLowerCase().replace(/[^a-z0-9]/g, "");
@@ -2781,17 +2959,27 @@ async function deliverUserPendingRequests(ctx: Context, userId: number): Promise
       }
       const kb = new InlineKeyboard();
       for (const { r, avail } of options) {
+        const isSeries = r.mediaType === "TV";
+        const prefix = isSeries ? "📺" : "🎬";
         if (avail) {
-          kb.text(`✅ ${r.title} (${r.year}) — Abhi Payein`.slice(0, 64), `send_${avail.id}`).row();
+          kb.text(`✅ ${prefix} ${r.title} (${r.year}) — Abhi Payein`.slice(0, 64), `send_${avail.id}`).row();
         } else {
-          const key = await storePayload({ title: r.title, year: r.year, language: r.language, releaseDate: r.releaseDate || "" });
-          kb.text(`📩 ${r.title} (${r.year}) — Request`.slice(0, 64), `req_confirm_${key}`).row();
+          const key = await storePayload({
+            title: r.title,
+            year: r.year,
+            language: r.language,
+            releaseDate: r.releaseDate || "",
+            mediaType: r.mediaType || "Movie",
+            seasonCount: r.seasonCount ?? null,
+            nextEpisodeDate: r.nextEpisodeDate ?? null,
+          });
+          kb.text(`📩 ${prefix} ${r.title} (${r.year}) — Request`.slice(0, 64), `req_confirm_${key}`).row();
         }
       }
       kb.text("❌ Cancel", "noop");
       const anyAvail = options.some((o) => o.avail);
       await tempReply(ctx,
-        `🔍 "${rawQuery}" ke liye TMDB pe yeh movies mili hain:\n\n` +
+        `🔍 "${rawQuery}" ke liye TMDB pe yeh movies/webseries mili hain:\n\n` +
         (anyAvail ? `✅ = hamare paas available — tap karo, file turant aa jayegi\n` : "") +
         `📩 = available nahi — tap karo, request admin ko jayegi`,
         { reply_markup: kb });
@@ -2805,16 +2993,22 @@ async function deliverUserPendingRequests(ctx: Context, userId: number): Promise
       const title = stored.title;
       const year = stored.year || "";
       const lang = stored.language || "";
-      const requestName = year && year !== "?" ? `${title} (${year})` : title;
+      const isSeries = stored.mediaType === "TV";
+      const displayName = year && year !== "?" ? `${title} (${year})` : title;
+      const requestName = isSeries ? `[TV Series] ${displayName}` : displayName;
       const already = await findPendingRequest(uid, requestName);
-      if (already) return ctx.answerCallbackQuery({ text: `⚠️ "${requestName}" already requested!`, show_alert: true });
+      if (already) return ctx.answerCallbackQuery({ text: `⚠️ "${displayName}" already requested!`, show_alert: true });
       const inserted = await insertRequest(uid, ctx.from.username || null, requestName);
-      await ctx.answerCallbackQuery({ text: `✅ Request sent: ${requestName.slice(0, 40)}` });
-      const reason = stored.releaseDate !== undefined ? releaseReason(stored.releaseDate) + "\n" : "";
+      await ctx.answerCallbackQuery({ text: `✅ Request sent: ${displayName.slice(0, 40)}` });
+      const reason = stored.releaseDate !== undefined ? releaseReason(stored.releaseDate, isSeries ? "TV" : "Movie") + "\n" : "";
+      const seriesInfo = isSeries
+        ? `📺 Webseries${stored.seasonCount ? ` · ${stored.seasonCount} seasons` : ""}${stored.nextEpisodeDate ? ` · next episode ${stored.nextEpisodeDate}` : ""}\n`
+        : "";
       const nkb = new InlineKeyboard();
       if (inserted) nkb.text("✍️ Apna Message / Note Likhein (Optional)", `req_note_${inserted.id}`);
       await tempReply(ctx,
-        `✅ *Request Bhej Di!*\n\n🎬 *${escapeMarkdown(requestName)}*\n` +
+        `✅ *Request Bhej Di!*\n\n${isSeries ? "📺" : "🎬"} *${escapeMarkdown(displayName)}*\n` +
+        seriesInfo +
         (lang ? `🌐 ${escapeMarkdown(lang)}\n` : "") + reason +
         `\n📥 Upload hote hi file aapko automatically mil jayegi.\n📋 /myrequests se track karo.`,
         { parse_mode: "Markdown", reply_markup: nkb });
@@ -2824,7 +3018,8 @@ async function deliverUserPendingRequests(ctx: Context, userId: number): Promise
         if (inserted) adminKb.text(`✅ Fulfill #${inserted.id}`, `rdi_${inserted.id}`);
         const nm = await userDisplayName(uid);
         await keepMsg(adminId, () => ctx.api.sendMessage(adminId,
-          `📩 *New Movie Request*\n\n🎬 *${escapeMarkdown(requestName)}*\n` +
+          `📩 *New ${isSeries ? "Webseries" : "Movie"} Request*\n\n${isSeries ? "📺" : "🎬"} *${escapeMarkdown(displayName)}*\n` +
+          seriesInfo +
           (lang ? `🌐 ${escapeMarkdown(lang)}\n` : "") +
           `👤 ${escapeMarkdown(nm)} (${uid})`,
           { parse_mode: "Markdown", reply_markup: adminKb })).catch(() => {});
@@ -2872,13 +3067,13 @@ async function deliverUserPendingRequests(ctx: Context, userId: number): Promise
       const id = Number(data.slice("rdi_".length));
       const req = await fulfillRequest(id);
       if (!req) return ctx.answerCallbackQuery({ text: "❌ Request not found", show_alert: true });
-      const titleForSearch = req.title.replace(/\s*\(\d{4}\)\s*$/, "").trim();
-      const all = await fetchAllMovies();
-      const matched = searchMovies(all, titleForSearch);
+      const titleForSearch = cleanRequestTitle(req.title).replace(/\s*\(\d{4}\)\s*$/, "").trim();
+      const candidates = await fetchCandidatesFor([titleForSearch]);
+      const matched = searchMovies(candidates, titleForSearch);
       if (!matched.length) {
         try {
           await ctx.api.sendMessage(req.user_id,
-            `📩 *Aapki Request Update!*\n\n🎬 *${escapeMarkdown(req.title)}*\n\n✅ Admin ne aapki request dekh li hai!\n⏳ Movie jaldi upload hogi.`,
+            `📩 *Aapki Request Update!*\n\n${isSeriesRequest(req.title) ? "📺" : "🎬"} *${escapeMarkdown(cleanRequestTitle(req.title))}*\n\n✅ Admin ne aapki request dekh li hai!\n⏳ File jaldi upload hogi.`,
             { parse_mode: "Markdown" });
         } catch {}
         return ctx.answerCallbackQuery({ text: "✅ User notified — movie not yet in DB" });
@@ -2890,7 +3085,7 @@ async function deliverUserPendingRequests(ctx: Context, userId: number): Promise
       try {
         await sendMovieFile(ctx.api, req.user_id, m, {
           caption:
-            `🎉 *Aapki Requested Movie Ready Hai!*\n\n🎬 *${escapeMarkdown(m.title)}* (${m.year || "?"})\n` +
+            `🎉 *Aapki Requested File Ready Hai!*\n\n${m.media_type === "TV" ? "📺" : "🎬"} *${escapeMarkdown(m.title)}* (${m.year || "?"})\n` +
             `🌐 ${m.language || "N/A"} | 📺 ${m.quality || "N/A"}\n\n` +
             `✅ *Ab aap is movie ko download kar sakte hain!*`,
           parse_mode: "Markdown", reply_markup: await withBackupKb(dmKb, m.id),

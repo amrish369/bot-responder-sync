@@ -282,6 +282,7 @@ export async function tmdbSearchTvMultiple(query: string, maxResults = 6): Promi
 
 export interface TMDBSeasonInfo {
   episodeNumbers: number[];
+  upcomingEpisodeNumbers: number[];
   episodeCount: number;
   nextAirDate: string | null;
 }
@@ -295,9 +296,11 @@ export async function tmdbTvSeasonInfo(tvId: number, season: number): Promise<TM
     .map((episode: any) => ({ number: Number(episode.episode_number), date: episode.air_date || "" }))
     .filter((episode: { number: number }) => Number.isSafeInteger(episode.number) && episode.number > 0);
   const today = new Date().toISOString().slice(0, 10);
-  const next = episodes.map((episode: { date: string }) => episode.date).filter((date: string) => date >= today).sort()[0] || null;
+  const upcoming = episodes.filter((episode: { date: string }) => episode.date > today);
+  const next = upcoming.map((episode: { date: string }) => episode.date).sort()[0] || null;
   return {
     episodeNumbers: episodes.map((episode: { number: number }) => episode.number).sort((a: number, b: number) => a - b),
+    upcomingEpisodeNumbers: upcoming.map((episode: { number: number }) => episode.number),
     episodeCount: episodes.length,
     nextAirDate: next,
   };

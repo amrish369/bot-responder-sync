@@ -272,7 +272,7 @@ export interface SeriesCatalogGroup<T extends SeriesCatalogRow = SeriesCatalogRo
 /** Parse one stored file's series identity and episode range. */
 export function parseSeriesCatalogFile<T extends SeriesCatalogRow>(row: T): SeriesCatalogEntry<T> | null {
   const parsed = parseSmart(row.title);
-  const isTv = /^(tv|series|web\s*series)$/i.test(`${row.media_type || row.type || ""}`.trim());
+  const isTv = /^(tv|tv\s*show|series|web\s*series)$/i.test(`${row.media_type || row.type || ""}`.trim());
   if (parsed.kind !== "series" && !isTv) return null;
   if (parsed.title.length < 2) return null;
   return {
@@ -342,6 +342,66 @@ export function missingSeriesEpisodes<T extends SeriesCatalogRow>(
   if (entries.some((entry) => entry.combined && entry.episode_start === null)) return [];
   const covered = new Set(coveredSeriesEpisodes(entries));
   return [...new Set(expectedNumbers)].sort((a, b) => a - b).filter((episode) => !covered.has(episode));
+}
+
+/** Choose one best-quality file per episode for a one-tap season delivery. */
+export function chooseSeriesDeliveryEntries<T extends SeriesCatalogRow>(
+  entries: SeriesCatalogEntry<T>[],
+  requestedQuality: string,
+): SeriesCatalogEntry<T>[] {
+  const qualityOf = (entry: SeriesCatalogEntry<T>) => {
+    const raw = entry.row.quality || parseSmart(entry.row.title).quality || "";
+    const q = raw.toLowerCase().replace(/\s+/g, "");
+    if (/2160|4k|uhd/.test(q)) return "4k";
+    if (/1440|2k/.test(q)) return "2k";
+    if (/1080/.test(q)) return "1080p";
+    if (/720/.test(q)) return "720p";
+    if (/540/.test(q)) return "540p";
+    if (/480/.test(q)) return "480p";
+    if (/360/.test(q)) return "360p";
+    return raw.toLowerCase().replace(/[^a-z0-9]/g, "") || "other";
+  };
+  const requested = requestedQuality.toLowerCase().replace(/[^a-z0-9]/g, "");
+  const candidates = entries.filter((entry) => requested === "all" || qualityOf(entry) === requested);
+  if (!candidates.length) return [];
+
+  const rank = (entry: SeriesCatalogEntry<T>) => {
+    const quality = qualityOf(entry);
+    const qualityRank = ["4k", "2k", "1080p", "720p", "540p", "480p", "360p"].indexOf(quality);
+    const languageRank = /hindi|dual|multi/i.test(entry.row.language || "") ? 0 : 1;
+    return [qualityRank < 0 ? 99 : qualityRank, languageRank, entry.row.id] as const;
+  };
+  const bestFirst = (a: SeriesCatalogEntry<T>, b: SeriesCatalogEntry<T>) => {
+    const ar = rank(a), br = rank(b);
+    return ar[0] - br[0] || ar[1] - br[1] || ar[2] - br[2];
+  };
+  const individuals = candidates.filter((entry) =>
+    !entry.combined && entry.episode_start !== null && entry.episode_start === entry.episode_end,
+  );
+  if (individuals.length) {
+    const byEpisode = new Map<number, SeriesCatalogEntry<T>>();
+    for (const entry of individuals) {
+      const episode = entry.episode_start;
+      if (episode === null) continue;
+      const previous = byEpisode.get(episode);
+      if (!previous || bestFirst(entry, previous) < 0) byEpisode.set(episode, entry);
+    }
+    return [...byEpisode.values()].sort((a, b) => (a.episode_start ?? 0) - (b.episode_start ?? 0));
+  }
+
+  const combined = candidates.filter((entry) => entry.combined);
+  if (combined.length) {
+    const byRange = new Map<string, SeriesCatalogEntry<T>>();
+    for (const entry of combined) {
+      const range = entry.episode_start === null ? "full" : `${entry.episode_start}-${entry.episode_end}`;
+      const previous = byRange.get(range);
+      if (!previous || bestFirst(entry, previous) < 0) byRange.set(range, entry);
+    }
+    return sortSeriesEntries([...byRange.values()]);
+  }
+
+  const best = candidates.slice().sort(bestFirst)[0];
+  return best ? [best] : [];
 }
 
 function fmtSize(bytes?: number | null): string | null {

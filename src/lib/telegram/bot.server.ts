@@ -1,6 +1,7 @@
 import { Bot, InlineKeyboard, type Context } from "grammy";
 import Fuse from "fuse.js";
 import {
+  chooseSeriesDeliveryEntries,
   coveredSeriesEpisodes,
   groupSeriesCatalog,
   missingSeriesEpisodes,
@@ -9,6 +10,7 @@ import {
   seriesTag,
   sortSeriesEntries,
   type SeriesCatalogEntry,
+  type SeriesCatalogGroup,
   withSeriesTag,
 } from "./smart-parse.server";
 import {
@@ -264,6 +266,7 @@ type SeriesCatalogPayload = {
   year: number | null;
   tmdb_id: number | null;
   ids: number[];
+  other_ids?: number[];
 };
 
 const SERIES_PAGE_SIZE = 8;
@@ -293,53 +296,6 @@ function qualityForSeriesRow(row: MovieRow): string {
 
 function qualityCode(value: string): string {
   return value.toLowerCase().replace(/[^a-z0-9]/g, "");
-}
-
-function selectSeriesDeliveryFiles(
-  entries: SeriesCatalogEntry<MovieRow>[],
-  quality: string,
-): SeriesCatalogEntry<MovieRow>[] {
-  const candidates = entries.filter((entry) =>
-    quality === "all" || qualityCode(qualityForSeriesRow(entry.row)) === quality,
-  );
-  if (!candidates.length) return [];
-
-  const qualityRank = (entry: SeriesCatalogEntry<MovieRow>) => {
-    const rank = ["4K", "2K", "1080p", "720p", "540p", "480p", "360p"].indexOf(qualityForSeriesRow(entry.row));
-    return rank < 0 ? 99 : rank;
-  };
-  const languageRank = (entry: SeriesCatalogEntry<MovieRow>) =>
-    /hindi|dual|multi/i.test(entry.row.language || "") ? 0 : 1;
-  const bestFirst = (a: SeriesCatalogEntry<MovieRow>, b: SeriesCatalogEntry<MovieRow>) =>
-    qualityRank(a) - qualityRank(b) || languageRank(a) - languageRank(b) || a.row.id - b.row.id;
-
-  const individual = candidates.filter((entry) =>
-    !entry.combined && entry.episode_start !== null && entry.episode_start === entry.episode_end,
-  );
-  if (individual.length) {
-    const byEpisode = new Map<number, SeriesCatalogEntry<MovieRow>>();
-    for (const entry of individual) {
-      const episode = entry.episode_start;
-      if (episode === null) continue;
-      const previous = byEpisode.get(episode);
-      if (!previous || bestFirst(entry, previous) < 0) byEpisode.set(episode, entry);
-    }
-    return [...byEpisode.values()].sort((a, b) => (a.episode_start ?? 0) - (b.episode_start ?? 0));
-  }
-
-  const combined = candidates.filter((entry) => entry.combined);
-  if (combined.length) {
-    const byRange = new Map<string, SeriesCatalogEntry<MovieRow>>();
-    for (const entry of combined) {
-      const range = entry.episode_start === null ? "full" : `${entry.episode_start}-${entry.episode_end}`;
-      const previous = byRange.get(range);
-      if (!previous || bestFirst(entry, previous) < 0) byRange.set(range, entry);
-    }
-    return sortSeriesEntries([...byRange.values()]);
-  }
-
-  const best = candidates.slice().sort(bestFirst)[0];
-  return best ? [best] : [];
 }
 
 function seriesEntryButtonLabel(entry: SeriesCatalogEntry<MovieRow>): string {
@@ -380,7 +336,10 @@ async function renderSeriesOverview(
   rows: MovieRow[],
   edit = false,
 ): Promise<void> {
-  const group = groupSeriesCatalog(rows)[0];
+  const seriesIds = new Set(payload.ids);
+  const groupRows = rows.filter((row) => seriesIds.has(row.id));
+  const otherRows = rows.filter((row) => (payload.other_ids || []).includes(row.id));
+  const group = groupSeriesCatalog(groupRows)[0];
   if (!group) return showSeriesView(ctx, "❌ Is series ki files abhi nahi mili.", new InlineKeyboard(), edit);
   const seasons = new Map<number | null, typeof group.files>();
   for (const entry of group.files) {
@@ -402,12 +361,22 @@ async function renderSeriesOverview(
     const seasonLabel = season === null ? "Season tag missing" : `Season ${season}`;
     keyboard.text(`📁 ${seasonLabel} · ${countLabel}`, `ss|${key}|${seasonKey(season)}|all|1`).row();
   }
+  if (otherRows.length) {
+    keyboard.row().text("🎬 Other matching files", "noop").row();
+    otherRows.slice(0, 5).forEach((movie) => keyboard.text(movieRowLabel(movie), `send_${movie.id}`).row());
+  }
   keyboard.url("📷 Instagram", INSTAGRAM_URL);
   await showSeriesView(ctx, text, keyboard, edit);
 }
 
-async function renderSeriesSearchResults(ctx: Context, query: string, groups: ReturnType<typeof groupSeriesCatalog>): Promise<void> {
-  const stored = await Promise.all(groups.map(async (group) => {
+async function renderSeriesSearchResults(
+  ctx: Context,
+  query: string,
+  groups: SeriesCatalogGroup<MovieRow>[],
+  otherRows: MovieRow[] = [],
+): Promise<void> {
+  const selectedGroups = groups.slice(0, 8);
+  const stored = await Promise.all(selectedGroups.map(async (group) => {
     const payload: SeriesCatalogPayload = {
       kind: "series_catalog",
       query,
@@ -415,17 +384,22 @@ async function renderSeriesSearchResults(ctx: Context, query: string, groups: Re
       year: group.year,
       tmdb_id: group.tmdb_id,
       ids: group.files.map((entry) => entry.row.id),
+      other_ids: otherRows.map((row) => row.id),
     };
     return { key: await storePayload(payload), payload, group };
   }));
   if (stored.length === 1) {
     const one = stored[0];
-    if (one) return renderSeriesOverview(ctx, one.key, one.payload, one.group.files.map((entry) => entry.row));
+    if (one) return renderSeriesOverview(ctx, one.key, one.payload, [...one.group.files.map((entry) => entry.row), ...otherRows]);
   }
   const keyboard = new InlineKeyboard();
   for (const item of stored) {
     const label = `${item.payload.title}${item.payload.year ? ` (${item.payload.year})` : ""}`;
     keyboard.text(`📺 ${label} · ${item.group.files.length} file(s)`.slice(0, 64), `sgr|${item.key}`).row();
+  }
+  if (otherRows.length) {
+    keyboard.row().text("🎬 Other matching files", "noop").row();
+    otherRows.slice(0, 5).forEach((movie) => keyboard.text(movieRowLabel(movie), `send_${movie.id}`).row());
   }
   keyboard.url("📷 Instagram", INSTAGRAM_URL);
   await tempReply(ctx, `📺 *Webseries mil gayi!*\n\nSahi series chunein:`, { parse_mode: "Markdown", reply_markup: keyboard });
@@ -447,10 +421,13 @@ async function renderSeriesSeasonView(
 
   const tvId = payload.tmdb_id || rows.find((row) => row.tmdb_id)?.tmdb_id || null;
   const seasonInfo = tvId && season !== null ? await tmdbTvSeasonInfo(tvId, season).catch(() => null) : null;
-  const missing = seasonInfo ? missingSeriesEpisodes(seasonInfo.episodeNumbers, entries) : [];
+  const releasedEpisodes = seasonInfo
+    ? seasonInfo.episodeNumbers.filter((episode) => !seasonInfo.upcomingEpisodeNumbers.includes(episode))
+    : [];
+  const missing = seasonInfo ? missingSeriesEpisodes(releasedEpisodes, entries) : [];
   const fullCombined = entries.some((entry) => entry.combined && entry.episode_start === null);
   const covered = coveredSeriesEpisodes(entries);
-  const availableCount = seasonInfo ? seasonInfo.episodeNumbers.length - missing.length : covered.length;
+  const availableCount = seasonInfo ? releasedEpisodes.length - missing.length : covered.length;
   const seasonLabel = season === null ? "Season not tagged" : `Season ${season}`;
   const header = `📺 *${escapeMarkdown(group?.title || payload.title)}${payload.year ? ` (${payload.year})` : ""}*\n` +
     `📁 *${seasonLabel}* · ${entries.length} file(s)`;
@@ -458,12 +435,15 @@ async function renderSeriesSeasonView(
   if (seasonInfo?.episodeCount) {
     status = fullCombined
       ? `\n✅ Combined season file present · TMDB lists ${seasonInfo.episodeCount} episodes`
-      : `\n✅ ${availableCount}/${seasonInfo.episodeCount} episodes indexed`;
+      : `\n✅ ${availableCount}/${releasedEpisodes.length} released episodes indexed`;
     if (!fullCombined && missing.length) {
       const missingText = missing.slice(0, 12).map((episode) => `E${String(episode).padStart(2, "0")}`).join(", ");
       status += `\n⚠️ Abhi catalog mein nahi: ${missingText}${missing.length > 12 ? ` +${missing.length - 12} aur` : ""}`;
     }
-    if (seasonInfo.nextAirDate) status += `\n🗓️ Agla episode: ${seasonInfo.nextAirDate}`;
+    if (seasonInfo.upcomingEpisodeNumbers.length) {
+      status += `\n🗓️ ${seasonInfo.upcomingEpisodeNumbers.length} upcoming episode(s)`;
+      if (seasonInfo.nextAirDate) status += ` · Agla: ${seasonInfo.nextAirDate}`;
+    }
   } else if (fullCombined) {
     status = "\n✅ Combined season file available";
   } else if (covered.length) {
@@ -511,7 +491,7 @@ async function deliverSeriesSeason(
   const rows = await fetchMoviesByIds(payload.ids);
   const group = groupSeriesCatalog(rows)[0];
   const entries = sortSeriesEntries((group?.files ?? []).filter((entry) => entry.season === season));
-  const files = selectSeriesDeliveryFiles(entries, quality);
+  const files = chooseSeriesDeliveryEntries(entries, quality);
   if (!files.length) {
     await ctx.answerCallbackQuery({ text: "Is quality mein episodes nahi mile.", show_alert: true });
     return;
@@ -601,7 +581,9 @@ async function renderSearchResults(
   const seriesGroups = groupSeriesCatalog(ranked);
   const seriesFileCount = seriesGroups.reduce((total, group) => total + group.files.length, 0);
   if (seriesFileCount > 0 && seriesFileCount * 2 >= ranked.length) {
-    await renderSeriesSearchResults(ctx, query, seriesGroups);
+    const seriesIds = new Set(seriesGroups.flatMap((group) => group.files.map((entry) => entry.row.id)));
+    const otherRows = ranked.filter((movie) => !seriesIds.has(movie.id));
+    await renderSeriesSearchResults(ctx, query, seriesGroups, otherRows);
     return {};
   }
   const ids = ranked.map((m) => m.id);
@@ -1443,7 +1425,7 @@ async function deliverUserPendingRequests(ctx: Context, userId: number): Promise
     await ctx.replyWithChatAction("typing").catch(() => {});
     const { aiGuide, aiResolveTitles } = await import("./ai.server");
     const [answer, titles] = await Promise.all([aiGuide(q), aiResolveTitles(q)]);
-    const all = await fetchAllMovies();
+    const all = await fetchCandidatesFor(titles);
     const kb = new InlineKeyboard();
     for (const t of titles) {
       const hit = searchMovies(all, t)[0];
@@ -1469,7 +1451,7 @@ async function deliverUserPendingRequests(ctx: Context, userId: number): Promise
       `⚡ <b>3x Fast Download:</b> Website par ek baar visit karein\n\n` +
       `👑 <b>Admin only</b>\n` +
       `• Uploads: /upload, /fastupload on|off, /edit &lt;id&gt;\n` +
-      `• Library: /search, /delete &lt;id&gt;, /random\n` +
+      `• Library: /search, /seriesstatus &lt;name&gt;, /delete &lt;id&gt;, /random\n` +
       `• Requests: /pending, /reply &lt;reqId&gt; &lt;msg&gt;\n` +
       `• Users: /stats, /ban &lt;id&gt;, /unban &lt;id&gt;, /dm &lt;id&gt; &lt;msg&gt;, /convo &lt;id&gt;, /endconvo, /export_users\n` +
       `• Broadcast: /broadcast &lt;msg&gt;, /promote &lt;msg&gt;, /promotion (wizard)\n` +
@@ -1484,7 +1466,7 @@ async function deliverUserPendingRequests(ctx: Context, userId: number): Promise
       const list = await getIndianMoviesByType("new", 5);
       await ctx.api.deleteMessage(ctx.chat!.id, loading.message_id).catch(() => {});
       if (!list.length) return tempReply(ctx, "❌ No new Indian movies found.");
-      const allMovies = await fetchAllMovies();
+      const allMovies = await fetchCandidatesFor(list.map((movie) => movie.Title));
       for (const m of list) {
         const relDate = m._releaseDate && m._releaseDate !== "upcoming" ? `📅 Release: ${m._releaseDate}\n` : "";
         const langLine = m._language && m._language !== "N/A" ? `🌐 ${escapeMarkdown(m._language)}\n` : "";
@@ -1515,7 +1497,7 @@ async function deliverUserPendingRequests(ctx: Context, userId: number): Promise
       const list = await getIndianMoviesByType("upcoming", 5);
       await ctx.api.deleteMessage(ctx.chat!.id, loading.message_id).catch(() => {});
       if (!list.length) return tempReply(ctx, "❌ No upcoming Indian movies found.");
-      const allMovies = await fetchAllMovies();
+      const allMovies = await fetchCandidatesFor(list.map((movie) => movie.Title));
       for (const m of list) {
         const relDate = m._releaseDate ? `📅 Release Date: *${escapeMarkdown(m._releaseDate)}*\n` : `📅 Coming Soon\n`;
         const langLine = m._language !== "N/A" ? `🌐 ${escapeMarkdown(m._language)}\n` : "";
@@ -1744,10 +1726,12 @@ async function deliverUserPendingRequests(ctx: Context, userId: number): Promise
         if (!info?.episodeCount) {
           return `• ${label}: ${coveredSeriesEpisodes(entries).length} tagged episode(s) · ${entries.length} file(s)`;
         }
-        const missing = missingSeriesEpisodes(info.episodeNumbers, entries);
+        const releasedEpisodes = info.episodeNumbers.filter((episode) => !info.upcomingEpisodeNumbers.includes(episode));
+        const missing = missingSeriesEpisodes(releasedEpisodes, entries);
         const complete = entries.some((entry) => entry.combined && entry.episode_start === null);
         const gapText = missing.length ? ` · catalog gap: ${missing.slice(0, 8).map((ep) => `E${String(ep).padStart(2, "0")}`).join(", ")}${missing.length > 8 ? ` +${missing.length - 8}` : ""}` : "";
-        return `• ${label}: ${complete ? "combined season present" : `${info.episodeCount - missing.length}/${info.episodeCount} episode(s)`}${gapText}`;
+        const futureText = info.upcomingEpisodeNumbers.length ? ` · ${info.upcomingEpisodeNumbers.length} upcoming` : "";
+        return `• ${label}: ${complete ? "combined season present" : `${releasedEpisodes.length - missing.length}/${releasedEpisodes.length} released episode(s)`}${gapText}${futureText}`;
       }));
       return `🎬 *${escapeMarkdown(group.title)}${group.year ? ` (${group.year})` : ""}*\n${seasonLines.join("\n")}`;
     }));
@@ -2652,12 +2636,10 @@ async function deliverUserPendingRequests(ctx: Context, userId: number): Promise
       const p = await getPayload(data.slice("aiq_".length));
       if (!p?.title) return ctx.answerCallbackQuery({ text: "⏳ Yeh button expire ho gaya" });
       await ctx.answerCallbackQuery({ text: `🔍 ${p.title} search...` });
-      const allMovies = await fetchAllMovies();
+      const allMovies = await fetchCandidatesFor([p.title]);
       const hits = searchMovies(allMovies, p.title);
       if (hits.length > 0) return renderSearchResults(ctx, p.title, hits, 1);
-      const tmdb = await tmdbSearchByTitle(p.title);
-      if (tmdb) return showTMDBRequestButtons(ctx, p.title, tmdb.Poster, releaseReason(tmdb._releaseDate));
-      return tempReply(ctx, `❌ *${escapeMarkdown(p.title)}* na hamare paas mili na TMDB pe. Request karein:`, { parse_mode: "Markdown" });
+      return showTMDBRequestButtons(ctx, p.title, null, null);
     }
 
     if (data.startsWith("sgr|")) {
@@ -2667,7 +2649,7 @@ async function deliverUserPendingRequests(ctx: Context, userId: number): Promise
         return ctx.answerCallbackQuery({ text: "⌛ Series list expire ho gayi. Dobara search karein.", show_alert: true });
       }
       await ctx.answerCallbackQuery();
-      const rows = await fetchMoviesByIds(payload.ids);
+      const rows = await fetchMoviesByIds([...payload.ids, ...(payload.other_ids || [])]);
       return renderSeriesOverview(ctx, key, payload as SeriesCatalogPayload, rows, true);
     }
 
@@ -2898,7 +2880,9 @@ async function deliverUserPendingRequests(ctx: Context, userId: number): Promise
       const seriesFileCount = seriesGroups.reduce((total, group) => total + group.files.length, 0);
       if (seriesFileCount > 0 && seriesFileCount * 2 >= results.length) {
         await ctx.answerCallbackQuery({ text: `${seriesFileCount} series file(s)` });
-        return renderSeriesSearchResults(ctx, q || "", seriesGroups);
+        const seriesIds = new Set(seriesGroups.flatMap((group) => group.files.map((entry) => entry.row.id)));
+        const otherRows = results.filter((movie) => !seriesIds.has(movie.id));
+        return renderSeriesSearchResults(ctx, q || "", seriesGroups, otherRows);
       }
       const kb = new InlineKeyboard();
       results.forEach((m) => kb.text(movieBtnLabel(m), `send_${m.id}`).row());
